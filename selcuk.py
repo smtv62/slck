@@ -132,10 +132,13 @@ def parse_channel_ids(html):
 
 
 def probe_media(playlist_url):
-    """Playlist acilir; ilk segment gercek medya (MPEG-TS/fMP4) ise URL dondurulur.
+    """Playlist acilir ve gecerli #EXTM3U + en az bir segment varsa URL dondurulur.
 
-    TikTok kaynakli oluler sadece PNG gorsel dongusu dondurur (placeholder);
-    bunlar VLC'de "goruntu yok" yapar, listeye almamak gerekir.
+    Segment baytlari kontrol EDILMEZ: bazi kanallar (orn. beIN Sports 1,
+    TRT 1) icerik yokken "sinyal yok" statik placeholder akisi sunar; kanal
+    aktiftir ve maclar baslayinca ayni URL gercek yayin verir. Sitenin
+    7/24 sekmesi de bu kanallari her zaman listeler. Olumlu kanallar ise
+    playlist'te 404 dondurur ve yine elenir.
     """
     r = requests.get(playlist_url, headers=STREAM_HEADERS, timeout=12)
     if r.status_code != 200:
@@ -144,35 +147,34 @@ def probe_media(playlist_url):
     if not text.startswith("#EXTM3U"):
         return None
 
-    # Variant playlist ise alt gecis; sonra ilk segmenti bul.
+    # Variant playlist ise alt gecis; segment gorulunce dogrulama tamam.
     base = playlist_url
-    for _ in range(2):
+    for _ in range(3):
+        variant = None
+        has_segment = False
         for line in text.splitlines():
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
             url = urljoin(base, line)
             if url.endswith(".m3u8") or ".m3u8?" in url:
-                rr = requests.get(url, headers=STREAM_HEADERS, timeout=12)
-                if rr.status_code != 200:
-                    return None
-                text, base = rr.text.lstrip(), url
+                variant = url
                 break
-            # Segment: ilk bayti kontrol et (0x47 = MPEG-TS sync; fMP4 = 'ftyp').
-            rs = requests.get(url, headers=STREAM_HEADERS, timeout=12, stream=True)
-            if rs.status_code != 200:
-                return None
-            head = next(rs.iter_content(16), b"")
-            if head[:1] == b"\x47" or b"ftyp" in head[:12]:
-                return playlist_url
+            has_segment = True
+            break
+        if has_segment:
+            return playlist_url
+        if not variant:
             return None
-        else:
+        rr = requests.get(variant, headers=STREAM_HEADERS, timeout=12)
+        if rr.status_code != 200:
             return None
+        text, base = rr.text.lstrip(), variant
     return None
 
 
 def resolve(cid):
-    """Ilk calisan domain uzerinden URL bulur (segment bazli dogrulama ile).
+    """Ilk calisan domain uzerinden URL bulur (playlist bazli dogrulama ile).
 
     CDN uzerindeki gecici 500/timeout hatalari icin her domain 2 kez denenir.
     """

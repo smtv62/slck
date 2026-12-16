@@ -29,15 +29,10 @@ jobs:
     - name: Scripti calistir (selcuk.py)
       run: python selcuk.py
 
-    - name: Degisiklik Kontrolu
+    - name: Dosyayi repoya isle (Commit & Push)
       run: |
-        git diff --quiet . || echo "degisiklik=true" >> $GITHUB_OUTPUT
-        
-    - name: Degisikleri Commit Et
-      if: steps.degisiklik_kontrol.outputs.degisiklik == 'true'
-      run: |
-        git config user.name "github-actions[bot]"
-        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-        git add selcuk.py 5.m3u
-        git commit -m "🔄 SLCK guncellemesi: $(date)" -m "📺 Otomatik guncelleme - playlist korunuyor" || exit 0
+        git config --global user.name "github-actions[bot]"
+        git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git add 5.m3u
+        git commit -m "Oto Guncelleme: $(date)" || exit 0
         git push
