@@ -15,6 +15,7 @@ Akis:
 import re
 import sys
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urljoin
 
@@ -41,6 +42,7 @@ HEADERS = {
 # bot dogrudan bilinen calisan domain(ler) ile denem yapar. Domain degisirse
 # stream dogrulamasi basarisiz olur ve eski liste korunur.
 STREAM_DOMAINS = [
+    "https://hammer.94ea5ec4d9701a.click",
     "https://dga1op10s1u3lea.9e694e1c2ce7ac.click",
     "https://dga1op10s1u3leo.77b6de8e471484.click",
 ]
@@ -49,6 +51,13 @@ STREAM_DOMAINS = [
 # referer: player adresi. M3U'ya #EXTVLCOPT:http-referrer olarak yazilir;
 # smTV One M3uParser + VLC bu satiri header olarak uygular.
 STREAM_REFERER = "https://main.uxsyplayer6859599e6c.click/"
+
+# Dogrulama (probe) istekleri player referer'i ile yapilir: segment CDN'i
+# (orn. woomiynotfeed80.click) homepage referer'le HTTP 500 donurur.
+STREAM_HEADERS = {
+    "User-Agent": HEADERS["User-Agent"],
+    "Referer": STREAM_REFERER,
+}
 
 # Ana sayfadaki selcuk* ID'leri icin gorunen adlar.
 PRETTY_NAMES = {
@@ -128,7 +137,7 @@ def probe_media(playlist_url):
     TikTok kaynakli oluler sadece PNG gorsel dongusu dondurur (placeholder);
     bunlar VLC'de "goruntu yok" yapar, listeye almamak gerekir.
     """
-    r = requests.get(playlist_url, headers=HEADERS, timeout=12)
+    r = requests.get(playlist_url, headers=STREAM_HEADERS, timeout=12)
     if r.status_code != 200:
         return None
     text = r.text.lstrip()
@@ -144,13 +153,13 @@ def probe_media(playlist_url):
                 continue
             url = urljoin(base, line)
             if url.endswith(".m3u8") or ".m3u8?" in url:
-                rr = requests.get(url, headers=HEADERS, timeout=12)
+                rr = requests.get(url, headers=STREAM_HEADERS, timeout=12)
                 if rr.status_code != 200:
                     return None
                 text, base = rr.text.lstrip(), url
                 break
             # Segment: ilk bayti kontrol et (0x47 = MPEG-TS sync; fMP4 = 'ftyp').
-            rs = requests.get(url, headers=HEADERS, timeout=12, stream=True)
+            rs = requests.get(url, headers=STREAM_HEADERS, timeout=12, stream=True)
             if rs.status_code != 200:
                 return None
             head = next(rs.iter_content(16), b"")
@@ -163,14 +172,20 @@ def probe_media(playlist_url):
 
 
 def resolve(cid):
-    """Ilk calisan domain uzerinden URL bulur (segment bazli dogrulama ile)."""
+    """Ilk calisan domain uzerinden URL bulur (segment bazli dogrulama ile).
+
+    CDN uzerindeki gecici 500/timeout hatalari icin her domain 2 kez denenir.
+    """
     for domain in STREAM_DOMAINS:
-        try:
-            url = probe_media(f"{domain}/live/{cid}/playlist.m3u8")
-        except Exception:
-            url = None
-        if url:
-            return cid, url
+        for attempt in range(2):
+            try:
+                url = probe_media(f"{domain}/live/{cid}/playlist.m3u8")
+            except Exception:
+                url = None
+            if url:
+                return cid, url
+            if attempt == 0:
+                time.sleep(1.5)
     return cid, None
 
 
@@ -190,7 +205,7 @@ def main():
         sys.exit(1)
 
     entries = []
-    with ThreadPoolExecutor(max_workers=10) as pool:
+    with ThreadPoolExecutor(max_workers=6) as pool:
         futures = {pool.submit(resolve, cid): cid for cid in ids}
         for fut in as_completed(futures):
             cid, url = fut.result()
